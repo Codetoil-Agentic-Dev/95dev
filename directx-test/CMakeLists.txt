@@ -39,7 +39,7 @@ target_compile_definitions(directxTest PRIVATE
         DIRECTINPUT_VERSION=0x0500)
 # Import libs for ddraw.dll / dsound.dll / dinput.dll (DX5 runtime) + static GUIDs.
 # Add d3drm / dplayx here if you use Retained Mode or DirectPlay.
-target_link_libraries(directxTest PRIVATE ddraw dsound dinput dxguid user32 gdi32)
+target_link_libraries(directxTest PRIVATE ddraw d3drm dsound dinput dplayx dxguid user32 gdi32)
 
 # PE header: subsystem + OS version 4.0, otherwise Win95's loader refuses the image.
 # Use "console" for main()/printf programs, "windows" for WinMain GUI programs.
