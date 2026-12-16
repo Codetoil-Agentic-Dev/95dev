@@ -95,6 +95,9 @@ mkdir -p "$BUILD/p5math" && cd "$BUILD/p5math"
 echo "== +   fegetenv, fegetexceptflag with SSE test -> libmingwex.a"
 mkdir -p "$BUILD/fenv" && cd "$BUILD/fenv"
 for f in fegetenv fegetexceptflag; do
+    # Only v13/v14 need this: older releases test for SSE inline, newer ones are fixed upstream.
+    c="$SRC/mingw-w64-crt/misc/$f.c"
+    grep -q '__mingw_setfp_sse(' "$c" && ! grep -q '__mingw_has_sse' "$c" || continue
     sed -e 's/unsigned int x87, sse;/unsigned int x87, sse = 0;/' \
         -e 's/^\( *\)\(__mingw_setfp_sse(.*);\)/\1if (__mingw_has_sse())\n\1    \2/' \
         "$SRC/mingw-w64-crt/misc/$f.c" > "$f.c"
