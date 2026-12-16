@@ -1,7 +1,7 @@
 # Post-build guard for Windows 95 on a P5 Pentium. Fails the build if the linked image
 #
-#  1. contains P6-only instructions (CMOVcc, FCMOVcc, FCOMI/FUCOMI, SYSENTER, RDPMC) that a P5
-#     would fault on with #UD,
+#  1. contains instructions a P5 (P54C) would fault on with #UD: CMOVcc, FCMOVcc, FCOMI/FUCOMI,
+#     SYSENTER, RDPMC, multi-byte NOPs, or anything using MMX/SSE,
 #  2. has a non-empty runtime pseudo-relocation list (see below), or
 #  3. imports from a DLL that is not on the allowlist, in particular msvcrt.dll (Win95 ships
 #     CRTDLL.DLL only), or, if WIN95_EXPORTS is given, imports a function that the real
@@ -53,14 +53,29 @@ endif()
 string(REPLACE ";" "\;" dis "${dis}")
 string(REPLACE "\n" ";" lines "${dis}")
 set(fn "?")
+set(sse_users "")
+set(sse_testers "")
 foreach(l IN LISTS lines)
     if(l MATCHES "^[0-9a-f]+ <(.*)>:$")
         set(fn "${CMAKE_MATCH_1}")
-    elseif(l MATCHES "\t(cmov|fcmov|fcomi|fucomi|sysenter|rdpmc)")
-        if(NOT fn MATCHES "^(_mark_section_writable|__GetPEImageBase)$")
+    elseif(l MATCHES "call .*<___mingw_setfp_sse>")
+        list(APPEND sse_users "${fn}")
+    elseif(l MATCHES "call .*<___mingw_has_sse>")
+        list(APPEND sse_testers "${fn}")
+    elseif(l MATCHES "\t(cmov|fcmov|fcomi|fucomi|sysenter|rdpmc|emms|ldmxcsr|stmxcsr|fxsave|fxrstor|((cs|data16) +)*nop[wl])"
+            OR l MATCHES "%[xy]?mm[0-9]")
+        # ___mingw_setfp_sse runs only after mingw-w64 has tested for SSE with CPUID.
+        if(NOT fn MATCHES "^(_mark_section_writable|__GetPEImageBase|___mingw_setfp_sse)$")
             string(STRIP "${l}" l)
             list(APPEND bad "  ${fn}: ${l}")
         endif()
+    endif()
+endforeach()
+
+# The SSE code exempted above is safe only if every caller tests for SSE.
+foreach(f IN LISTS sse_users)
+    if(NOT f IN_LIST sse_testers)
+        list(APPEND bad "  ${f}: calls __mingw_setfp_sse (STMXCSR) without testing for SSE")
     endif()
 endforeach()
 

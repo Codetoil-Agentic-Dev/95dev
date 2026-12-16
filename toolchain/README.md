@@ -6,7 +6,7 @@ Pentium Pro-only instructions (CMOV etc.), e.g. in `sqrt`, `pow`, `strtof` and m
 Running those on a P5 crashes with "invalid instruction".
 
 `build-sysroot.sh` rebuilds the mingw-w64 headers and CRT from source with `-march=pentium` and
-`--with-default-msvcrt=crtdll`. The CRT has to match the host's own `i686-w64-mingw32-gcc`,
+`--with-default-msvcrt=crtdll`, and GCC's target libraries from source with `--with-arch=pentium`. The CRT has to match the host's own `i686-w64-mingw32-gcc`,
 which differs between distributions and releases. So each host builds its own sysroot inside
 the repository (`<repo>` below is wherever it's checked out; it need not
 be in your home directory):
@@ -33,9 +33,10 @@ patch, and configure prints which one it picked:
 Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded.
 
 1. **Prerequisites** (Debian/Ubuntu package names):
-   `gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 make cmake ninja-build` (and `wine` if you
-   want to run the test exes locally). This builds with the distro cross compiler; GCC itself
-   is not rebuilt.
+   `gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 make cmake ninja-build`, and for GCC's
+   libraries `g++ libgmp-dev libmpfr-dev libmpc-dev flex bison texinfo` (and `wine` if you
+   want to run the test exes locally). Projects are built with the distro cross compiler; only
+   its libraries are replaced.
 
 2. **mingw-w64 source.** The build was written against the `v14.x` release branch at commit
    `8acff4e19` (2026-05-23; `v14.0.0` plus two fixes). Check out the same commit on every host
@@ -45,9 +46,19 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
    git -C <mingw-w64 source> checkout 8acff4e19
    ```
 
-3. **Build** (about 5–15 min depending on the machine; `JOBS` defaults to `nproc`):
+3. **GCC source**, the same major release as `i686-w64-mingw32-gcc -dumpversion`. For GCC 13:
    ```sh
-   <repo>/toolchain/build-sysroot.sh <mingw-w64 source>
+   curl -O https://ftp.gnu.org/gnu/gcc/gcc-13.2.0/gcc-13.2.0.tar.xz
+   curl -O https://ftp.gnu.org/gnu/gcc/gcc-13.2.0/gcc-13.2.0.tar.xz.sig
+   curl -O https://ftp.gnu.org/gnu/gnu-keyring.gpg
+   gpg --no-default-keyring --keyring ./gnu-keyring.gpg --verify gcc-13.2.0.tar.xz.sig
+   tar -xf gcc-13.2.0.tar.xz
+   ```
+
+4. **Build** (about 10–20 min depending on the machine; `JOBS` defaults to `nproc`; the build
+   tree takes about 2 GB and can be deleted afterwards):
+   ```sh
+   <repo>/toolchain/build-sysroot.sh <mingw-w64 source> <GCC source>
    # add WITH_WINPTHREADS=1 to also build static winpthreads (not needed; GCC uses win32 threads)
    ```
    What the script does:
@@ -56,18 +67,24 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
    - Builds out-of-tree in `<mingw-w64 source>/build-<hostname>/`, so hosts sharing one source tree
      don't collide. It logs to `configure.log`/`make.log` in each step's directory.
    - Wipes and reinstalls `<repo>/toolchain/sysroot/<hostname>/`.
-   - Copies the host GCC's `libgcc.a` into the sysroot and swaps in P5 builds of the
-     `__powi*f2` helpers (see "What it does not cover").
    - Adds `toolchain/p5math.c` (`asin`, `atan`) to the sysroot's `libmingwex.a`. mingw-w64's
      `crtdll.def` exports `asin`, `atan`, `atan2`, `cos`, `exp`, `fabs` and `ldexp` only as
      `DATA`, and nothing in mingw-w64 supplies code for `asin` or `atan`. Without it, a call
      to either links as an auto-imported data reference. The call then jumps into the import
      table, and fixing up that reference at startup runs a CMOV in the CRT.
-   - Verifies the result: the installed CRT objects must contain no P6-only instructions,
+   - Builds GCC's compiler proper (not installed), then `libgcc`, `libgcc_eh`, `libgcc_s`,
+     `libatomic`, `libssp` and `libquadmath` for the Pentium, and installs them into the
+     sysroot, where the toolchain's `-B<sysroot>/lib/` makes GCC use them instead of its own.
+   - Replaces `ssp.o` in `libssp.a` with `toolchain/win95ssp.c`: GCC's version imports CryptoAPI
+     functions the original Windows 95 does not export, so `-fstack-protector` programs would
+     not load.
+   - Rebuilds `fegetenv` and `fegetexceptflag` in `libmingwex.a` with an SSE test: upstream calls `STMXCSR`
+     unconditionally, so they, `feclearexcept` and friends fault on a P5.
+   - Verifies the result: the installed objects must contain no P6, MMX or SSE instructions,
      every `DATA`-only CRTDLL math function must have code in the sysroot, and the headers must
      default to CRTDLL. It exits non-zero if any check fails.
 
-4. **Reconfigure projects** so CMake picks up the sysroot (the toolchain file is only read at
+5. **Reconfigure projects** so CMake picks up the sysroot (the toolchain file is only read at
    configure time):
    ```sh
    cd <repo>/<project>
@@ -79,8 +96,8 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
 Each machine has its own checkout of this repository, at whatever path suits it. Its
 `.gitignore` excludes `toolchain/sysroot/` and `cmake-build-*/`: both are per-host build output
 (absolute paths, host-specific CMake caches, CRTs matched to that host's GCC) and must not be shared.
-On each host, check out the repository, clone mingw-w64 (step 2), build the sysroot (step 3),
-and configure the projects there (step 4).
+On each host, check out the repository, clone mingw-w64 and get GCC (steps 2 and 3), build the
+sysroot (step 4), and configure the projects there (step 5).
 
 If you copy instead of using git, leave the same directories out:
 
@@ -97,7 +114,8 @@ rsync -a --exclude /toolchain/sysroot --exclude 'cmake-build-*' <repo>/ <user>@<
 
 Each project runs it on the unstripped image. It fails the build if the image:
 
-- contains P6-only instructions (CMOVcc, FCMOVcc, FCOMI/FUCOMI, SYSENTER, RDPMC). `UD2` is not
+- contains instructions a P54C lacks (CMOVcc, FCMOVcc, FCOMI/FUCOMI, SYSENTER, RDPMC,
+  multi-byte NOPs, MMX, SSE; `__mingw_setfp_sse`, which is guarded by a CPU test, is exempt). `UD2` is not
   flagged: GCC emits it only to raise #UD on purpose (`__builtin_trap`, unreachable paths),
   and on a P5 `0F 0B` is an undefined opcode that raises the same #UD;
 - has a non-empty runtime pseudo-relocation list. That runs the CRT's CMOV, and it usually
@@ -119,15 +137,11 @@ Each project runs it on the unstripped image. It fails the build if the image:
 
 ## What it does not cover
 
-- **libgcc.** libgcc is part of GCC, not mingw-w64, so it is still the distro's i686 build.
-  The script copies it into the sysroot (the toolchain's `-B<sysroot>/lib/` makes GCC link
-  that copy) and replaces the `__powisf2`, `__powidf2` and `__powixf2` members (`pow` with an
-  integer exponent) with P5 builds of `toolchain/p5libgcc.c`. The other members that contain
-  CMOV are still the distro's, and the script lists them. The ones a C program is likely to
-  hit are `__fixdfdi`, `__fixsfdi` and `__fixunsdfsi`/`__fixunssfsi` (casts from float/double
-  to `long long`/`unsigned`). Rebuilding GCC with `--with-arch=pentium` is the only full fix.
-  Until then, each project's `cmake/check-p5.cmake` post-build guard fails the build if any
-  of these is linked in. Keep that guard.
+- **Half-precision types.** libgcc's `_Float16`, `__bf16` and `_Complex _Float16` helpers are
+  built with SSE2 by GCC's own build rules. GCC rejects those types when SSE2 is not enabled,
+  so a P5 build cannot reach them.
+- **libgomp (OpenMP)** is not rebuilt; `-fopenmp` would link the distro's i686 copy, and
+  `cmake/check-p5.cmake` fails such a build.
 - **C++.** Statically linked libstdc++ doesn't link against CRTDLL with or without the
   sysroot: `random.o` imports `rand_s`, which only msvcrt.dll has, and it gets pulled in even
   for trivial programs. The projects are C, so this hasn't mattered yet.
