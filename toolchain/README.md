@@ -140,6 +140,11 @@ Each project runs it on the unstripped image. It fails the build if the image:
 - **Half-precision types.** libgcc's `_Float16`, `__bf16` and `_Complex _Float16` helpers, and
   its `_Float16` <-> `_Decimal32/64/128` conversions, are built with SSE2 by GCC's own build rules. GCC rejects those types when SSE2 is not enabled,
   so a P5 build cannot reach them.
+- **Guarded SSE control access.** The check accepts library members whose only P6-and-later
+  instructions are `stmxcsr`/`ldmxcsr` when they call or define an SSE test (`__mingw_has_sse`,
+  or GCC's `__builtin_cpu_supports` via `__cpu_model`): mingw-w64's `fe*` functions up to 12.0
+  and libgcc's decimal-float division. It lists them, but cannot prove that every such
+  instruction sits behind the test.
 - **libgomp (OpenMP)** is not rebuilt; `-fopenmp` would link the distro's i686 copy, and
   `cmake/check-p5.cmake` fails such a build.
 - **C++.** Statically linked libstdc++ doesn't link against CRTDLL with or without the

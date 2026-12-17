@@ -166,18 +166,37 @@ P6='[ \t](cmov|fcmov|fcomi|fucomi|sysenter|rdpmc|nopw|nopl|emms|ldmxcsr|stmxcsr|
 #   _hf_to_[sdt]d, _[sdt]d_to_hf   _Float16 <-> decimal float conversions, likewise SSE2 (config/i386/t-softfp)
 #   mingw_setfp        its SSE half is called only after __mingw_has_sse()
 #   crtfastmath        tests CPUID before touching MXCSR (linked only with -ffast-math)
+# Also accepted, and listed as such: members whose only flagged instructions are stmxcsr/ldmxcsr
+# (the SSE control register) and that call or define an SSE test, ___mingw_has_sse (mingw-w64's
+# fe* functions up to 12.0) or ___cpu_model (GCC's __builtin_cpu_supports, e.g. the rounding-mode
+# code in libgcc's decimal-float bid*_div). Any other flagged instruction still fails.
 ALLOWED='(hf|bf)[a-z0-9]*\.o$|_(mul|div)hc3\.o$|_(hf_to_[sdt]d|[sdt]d_to_hf)\.o$|mingw_setfp\.o$|^crtfastmath\.o$'
 bad=0
 for f in "$PREFIX"/lib/{crt2.o,dllcrt2.o,crtbegin.o,crtend.o,crtfastmath.o} \
          "$PREFIX"/lib/{libcrtdll.a,libmsvcrt.a,libmingwex.a,libmingw32.a,libmoldname.a,libwinpthread.a} \
          "$PREFIX"/lib/{libgcc.a,libgcc_eh.a,libgcc_s.a,libgcov.a,libatomic.a,libquadmath.a,libssp.a,libssp_nonshared.a}; do
     [ -f "$f" ] || continue
-    found=$("$TARGET-objdump" -d --no-show-raw-insn "$f" 2>/dev/null \
-        | awk -v re="$P6" '/file format/ {m=$0; sub(/:[ \t]+file format.*/,"",m); sub(/.*\//,"",m); next} $0 ~ re {print m}' | sort -u)
+    # member <TAB> mxcsr|other, for every flagged instruction
+    hits=$("$TARGET-objdump" -d --no-show-raw-insn "$f" 2>/dev/null \
+        | awk -v re="$P6" '/file format/ {m=$0; sub(/:[ \t]+file format.*/,"",m); sub(/.*\//,"",m); next}
+              $0 ~ re {print m "\t" ($0 ~ /[ \t](st|ld)mxcsr[ \t]/ && $0 !~ /%[xy]?mm[0-9]/ ? "mxcsr" : "other")}' | sort -u)
+    found=$(cut -f1 <<<"$hits" | sort -u)
     left=$(grep -vE "$ALLOWED" <<<"$found" || true)
-    n=$(grep -c . <<<"$left" || true)
+    # members that call or define an SSE test
+    tested=$("$TARGET-nm" "$f" 2>/dev/null | awk '/:$/ {m=$1; sub(/:$/,"",m); sub(/.*\//,"",m); next}
+              $NF == "___mingw_has_sse" || $NF == "___cpu_model" {print m}' | sort -u)
+    guarded= unguarded=
+    for m in $left; do
+        if ! grep -qx "$m"$'\t'other <<<"$hits" && grep -qxF "$m" <<<"$tested"; then
+            guarded+="$m "
+        else
+            unguarded+="$m"$'\n'
+        fi
+    done
+    n=$(grep -c . <<<"$unguarded" || true)
     printf '   %-20s %s\n' "$(basename "$f")" "$n"
-    [ "$n" = 0 ] || { bad=1; head -20 <<<"$left" | sed 's/^/      /'; }
+    [ -z "$guarded" ] || printf '      (MXCSR access after an SSE test: %s)\n' "${guarded% }"
+    [ "$n" = 0 ] || { bad=1; head -20 <<<"$unguarded" | sed '/^$/d; s/^/      /'; }
 done
 # The shared libgcc is a single image: judge it by function. Same exemption for the SSE2-only
 # _Float16 / __bf16 helpers.
