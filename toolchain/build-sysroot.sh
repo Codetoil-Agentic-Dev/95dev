@@ -123,13 +123,15 @@ ln -sfn "$PREFIX" "$ROOT/$TARGET"
     --with-arch=pentium --with-tune=pentium \
     --enable-languages=c \
     --enable-threads=win32 --disable-sjlj-exceptions --with-dwarf2 \
-    --disable-multilib --enable-shared --disable-bootstrap --disable-nls --disable-libgomp \
+    --disable-multilib --enable-shared=libgcc --disable-bootstrap --disable-nls --disable-libgomp \
     --with-as="$(command -v $TARGET-as)" --with-ld="$(command -v $TARGET-ld)" > configure.log
 make -j"$JOBS" all-gcc > make-gcc.log 2>&1
 make -j"$JOBS" all-target-libgcc all-target-libatomic all-target-libssp all-target-libquadmath > make-libs.log 2>&1
 T="$BUILD/gcc/$TARGET"
-# --enable-shared so that libgcc is split like the distro's (libgcc.a, libgcc_eh.a, libgcc_s);
-# otherwise the host compiler's i686 libgcc_eh.a would still be the one linked.
+# --enable-shared=libgcc so that libgcc is split like the distro's (libgcc.a, libgcc_eh.a, libgcc_s);
+# otherwise the host compiler's i686 libgcc_eh.a would still be the one linked. Only libgcc: the
+# others are used as static archives, and libssp's DLL does not link against older mingw-w64
+# releases (its ssp.o needs open/write/close, which their CRTDLL libmoldname.a lacks).
 for f in "$T"/libgcc/{libgcc.a,libgcc_eh.a,libgcov.a,crtbegin.o,crtend.o,crtfastmath.o} \
          "$T"/libgcc/shlib/{libgcc_s.a,libgcc_s_dw2-1.dll} \
          "$T"/libatomic/.libs/libatomic.a "$T"/libquadmath/.libs/libquadmath.a \
@@ -161,9 +163,10 @@ echo "== 3/3 verify: instructions a P5 Pentium (P54C) lacks, in installed runtim
 P6='[ \t](cmov|fcmov|fcomi|fucomi|sysenter|rdpmc|nopw|nopl|emms|ldmxcsr|stmxcsr|fxsave|fxrstor)|%[xy]?mm[0-9]'
 # Members that may contain them, because a program cannot reach them on a P5 by accident:
 #   *hf*, *bf*, *hc3   _Float16 / __bf16 helpers; GCC builds them with SSE2 and rejects the types without it
+#   _hf_to_[sdt]d, _[sdt]d_to_hf   _Float16 <-> decimal float conversions, likewise SSE2 (config/i386/t-softfp)
 #   mingw_setfp        its SSE half is called only after __mingw_has_sse()
 #   crtfastmath        tests CPUID before touching MXCSR (linked only with -ffast-math)
-ALLOWED='(hf|bf)[a-z0-9]*\.o$|_(mul|div)hc3\.o$|mingw_setfp\.o$|^crtfastmath\.o$'
+ALLOWED='(hf|bf)[a-z0-9]*\.o$|_(mul|div)hc3\.o$|_(hf_to_[sdt]d|[sdt]d_to_hf)\.o$|mingw_setfp\.o$|^crtfastmath\.o$'
 bad=0
 for f in "$PREFIX"/lib/{crt2.o,dllcrt2.o,crtbegin.o,crtend.o,crtfastmath.o} \
          "$PREFIX"/lib/{libcrtdll.a,libmsvcrt.a,libmingwex.a,libmingw32.a,libmoldname.a,libwinpthread.a} \
@@ -180,7 +183,7 @@ done
 # _Float16 / __bf16 helpers.
 left=$("$TARGET-objdump" -d --no-show-raw-insn "$PREFIX/lib/libgcc_s_dw2-1.dll" \
     | awk -v re="$P6" '/^[0-9a-f]+ <.*>:$/ {fn=$2; gsub(/[<>:]/,"",fn); next} $0 ~ re {print fn}' | sort -u \
-    | grep -vE '^___[a-z]*(hf|bf)[a-z0-9]*$|^___(mul|div)hc3$' || true)
+    | grep -vE '^___[a-z]*(hf|bf)[a-z0-9]*$|^___(mul|div)hc3$|^___bid_(extendhf[sdt]d|trunc[sdt]dhf)$' || true)
 n=$(grep -c . <<<"$left" || true)
 printf '   %-20s %s\n' libgcc_s_dw2-1.dll "$n"
 [ "$n" = 0 ] || { bad=1; head -20 <<<"$left" | sed 's/^/      /'; }

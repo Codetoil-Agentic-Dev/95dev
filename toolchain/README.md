@@ -137,8 +137,8 @@ Each project runs it on the unstripped image. It fails the build if the image:
 
 ## What it does not cover
 
-- **Half-precision types.** libgcc's `_Float16`, `__bf16` and `_Complex _Float16` helpers are
-  built with SSE2 by GCC's own build rules. GCC rejects those types when SSE2 is not enabled,
+- **Half-precision types.** libgcc's `_Float16`, `__bf16` and `_Complex _Float16` helpers, and
+  its `_Float16` <-> `_Decimal32/64/128` conversions, are built with SSE2 by GCC's own build rules. GCC rejects those types when SSE2 is not enabled,
   so a P5 build cannot reach them.
 - **libgomp (OpenMP)** is not rebuilt; `-fopenmp` would link the distro's i686 copy, and
   `cmake/check-p5.cmake` fails such a build.
