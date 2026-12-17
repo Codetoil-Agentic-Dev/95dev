@@ -108,6 +108,22 @@ for f in fegetenv fegetexceptflag; do
     "$TARGET-ar" rs "$PREFIX/lib/libmingwex.a" "lib32_libmingwex_a-$f.o"
 done
 
+# On i386, setjmp.h's setjmp() calls _setjmp3(buf, 0). CRTDLL exports only the older _setjmp(buf),
+# which is ABI compatible with that call (the caller pops the extra argument; _setjmp's jmp_buf is
+# smaller). mingw-w64 v14 aliases _setjmp3 to _setjmp in libcrtdll.a; older releases do not, so
+# any program using setjmp fails to link. Add the same alias as a tail jump to CRTDLL's _setjmp.
+# libmsvcrt.a is a copy of libcrtdll.a (--with-default-msvcrt=crtdll), and is the one GCC links.
+if ! "$TARGET-nm" "$PREFIX/lib/libcrtdll.a" 2>/dev/null | grep -q ' T __setjmp3$'; then
+    echo "== +   _setjmp3 -> CRTDLL _setjmp alias -> libcrtdll.a, libmsvcrt.a"
+    mkdir -p "$BUILD/setjmp3" && cd "$BUILD/setjmp3"
+    printf '%s\n' '.text' '.globl __setjmp3' '.def __setjmp3; .scl 2; .type 32; .endef' \
+        '__setjmp3:' '    jmp *__imp___setjmp' > setjmp3.s
+    "$TARGET-gcc" $P5 -c setjmp3.s -o crtdll_setjmp3.o
+    for a in libcrtdll.a libmsvcrt.a; do
+        "$TARGET-ar" rs "$PREFIX/lib/$a" crtdll_setjmp3.o
+    done
+fi
+
 # GCC's own target libraries. The distro builds them for i686, so build them again from the GCC
 # source with --with-arch=pentium. This needs the compiler proper (all-gcc) first; it is only
 # used to compile these libraries and is not installed.
