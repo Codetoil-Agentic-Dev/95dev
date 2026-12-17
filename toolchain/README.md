@@ -75,6 +75,8 @@ Do this once per machine, and again after the distro's mingw-w64 GCC is upgraded
    - Builds GCC's compiler proper (not installed), then `libgcc`, `libgcc_eh`, `libgcc_s`,
      `libatomic`, `libssp` and `libquadmath` for the Pentium, and installs them into the
      sysroot, where the toolchain's `-B<sysroot>/lib/` makes GCC use them instead of its own.
+     It also installs `quadmath.h` and `quadmath_weak.h` from the same GCC source, for a GCC
+     that comes without them (a distribution GCC's own copies are searched first).
    - Replaces `ssp.o` in `libssp.a` with `toolchain/win95ssp.c`: GCC's version imports CryptoAPI
      functions the original Windows 95 does not export, so `-fstack-protector` programs would
      not load.

@@ -138,6 +138,9 @@ for f in "$T"/libgcc/{libgcc.a,libgcc_eh.a,libgcov.a,crtbegin.o,crtend.o,crtfast
          "$T"/libssp/.libs/libssp.a "$T"/libssp/.libs/libssp_nonshared.a; do
     cp "$f" "$PREFIX/lib/"
 done
+# libquadmath's headers, from the same GCC source. A distribution GCC ships its own in GCC's
+# include directory, which is searched first; a GCC built without libquadmath has none.
+cp "$GCC_SRC"/libquadmath/{quadmath.h,quadmath_weak.h} "$PREFIX/include/"
 
 # libssp's ssp.o imports CryptoAPI functions that Windows 95 does not export (see win95ssp.c).
 echo "== +   win95ssp -> libssp.a"
